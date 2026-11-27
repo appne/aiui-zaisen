@@ -118,6 +118,11 @@
 // after 10 seconds"). The 10 s reload guard cannot swallow
 // the retry: it is scheduled from the failure callback, so it
 // fires at least RETRY_MS after the failed fetch started.
+// zai-b44: a BACK reload also re-checks the current location
+// (user request 2026-11-27): probeLocation(true) recentres
+// on the nearest station when it changed, even after manual
+// scrolling. The 90 s auto-reload ticks and the failure
+// retry do NOT probe location.
 // zai-b36: a stopped train is also shown as an overtake wait
 // ([[...]]) when another train in the same direction has an
 // earlier countdown at that station (isCountdownOvertake) — e.g.
@@ -227,7 +232,7 @@ for (let si = 0; si < STATIONS.length; si++) STATION_IDX[STATIONS[si][0]] = si;
 
 export default {
   data: {
-    build: 'zai-b43',
+    build: 'zai-b44',
     head: '在線 読込中...',
     foot: '',
     clock: '--:--',
@@ -359,13 +364,18 @@ export default {
     }
     this.fetchData();
   },
-  probeLocation() {
+  probeLocation(recenter) {
     const apply = (lat, lon) => {
       const idx = this.nearestStation(lat, lon);
       this.setData({ foot: 'loc OK ' + STATIONS[idx][0] + ' ' + lat.toFixed(3) + ',' + lon.toFixed(3) });
       // Centre on the nearest station, unless the user has
-      // already scrolled away from the initial view.
-      if (!this._userMoved && idx !== this.data.center) {
+      // already scrolled away from the initial view. A BACK
+      // reload passes recenter=true (zai-b44): then a changed
+      // nearest station recentres even after manual scrolling,
+      // and the manual-scroll state resets — the view is
+      // location-anchored again.
+      if ((recenter || !this._userMoved) && idx !== this.data.center) {
+        if (recenter) this._userMoved = false;
         this.setData({ center: idx });
         this.render();
       }
@@ -1144,6 +1154,10 @@ export default {
       this._lastBackAt = Date.now();
       this.startAutoReload();
       this.fetchData();
+      // zai-b44: a BACK reload also re-checks the location
+      // and recentres when the nearest station changed.
+      // Auto-reload ticks and failure retries do not probe.
+      this.probeLocation(true);
       this.render();
       return;
     }
