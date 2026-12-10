@@ -28,3 +28,6 @@ project's file set with the folder's (app.js, app.json,
 package.json, AGENTS.md, README.md, pages/) - if the
 cloud project ever carried extra files (e.g. tools/),
 they do not survive an import.
+DEVICE-VERIFIED 2026-12-10 (user): footer shows
+zai-b45, and a reload within 10 s of the previous one
+now goes through (the removed guard stays removed).
