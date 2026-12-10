@@ -123,6 +123,15 @@
 // on the nearest station when it changed, even after manual
 // scrolling. The 90 s auto-reload ticks and the failure
 // retry do NOT probe location.
+// zai-b45: two user requests (2026-12-10). (A) The 10 s
+// reload guard (RELOAD_GUARD_MS, zai-b35) is REMOVED: it
+// was added when the reload action still doubled as the
+// display-mode change; mode changes live on the tap now,
+// so a reload always fetches. (B) Failure retry pacing:
+// the first retry fires 2 s after a failure
+// (RETRY_FIRST_MS); while failures keep chaining, later
+// retries stay at RETRY_MS (10 s). The streak resets on
+// the next success (clearRetry).
 // zai-b36: a stopped train is also shown as an overtake wait
 // ([[...]]) when another train in the same direction has an
 // earlier countdown at that station (isCountdownOvertake) — e.g.
@@ -198,7 +207,7 @@ const URL_TT = 'https://www.keihan.co.jp/zaisen-up/startTimeList.json';
 // published), so 90 s stays clear of hammering it while missing little.
 const RELOAD_MS = 90 * 1000;
 const RETRY_MS = 10 * 1000;
-const RELOAD_GUARD_MS = 10 * 1000;
+const RETRY_FIRST_MS = 2 * 1000;
 const RELOAD_WINDOW_MS = 10 * 60 * 1000;
 const RELOAD_MARKS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
 // Abbreviations for the next-trains display on each station line,
@@ -232,7 +241,7 @@ for (let si = 0; si < STATIONS.length; si++) STATION_IDX[STATIONS[si][0]] = si;
 
 export default {
   data: {
-    build: 'zai-b44',
+    build: 'zai-b45',
     head: '在線 読込中...',
     foot: '',
     clock: '--:--',
@@ -248,7 +257,6 @@ export default {
   _trains: [],
   _tt: null,
   _ttLastTry: 0,
-  _lastFetch: 0,
   _posAt: 0,
   _headBase: '在線 読込中...',
   _reloadUntil: 0,
@@ -256,6 +264,7 @@ export default {
   _lastBackAt: 0,
   _lastInteractAt: 0,
   _retryTimer: null,
+  _failStreak: 0,
   _clockTimer: null,
   _delay: {},
   _posByWdf: {},
@@ -329,28 +338,35 @@ export default {
     this._reloadTimer = null;
     this.clearRetry();
   },
-  // (zai-b35) Failure retry: one extra reload RETRY_MS after a
-  // failed load. The retry chains while loads keep failing (each
-  // failure schedules the next one) and is cancelled by the next
-  // success or when the auto-reload window ends. A failure
-  // replaces a still-pending retry rather than dropping its own:
-  // otherwise a retry that comes due in the same instant as a
-  // regular tick would be swallowed by the reload guard and the
-  // chain would silently break back to the 90-second cadence.
+  // (zai-b35) Failure retry: one extra reload after a failed
+  // load. The retry chains while loads keep failing (each
+  // failure schedules the next one) and is cancelled by the
+  // next success or when the auto-reload window ends. A
+  // failure replaces a still-pending retry rather than
+  // dropping its own. (zai-b45) Pacing: the first retry of
+  // a failure streak fires after RETRY_FIRST_MS (2 s);
+  // chained retries use RETRY_MS (10 s). clearRetry resets
+  // the streak, so scheduleRetry clears its pending timer
+  // inline instead of routing through clearRetry.
   scheduleRetry() {
     if (!this.autoActive()) return;
     if (typeof setTimeout === 'undefined') return;
-    this.clearRetry();
+    const delay = this._failStreak > 0 ? RETRY_MS : RETRY_FIRST_MS;
+    this._failStreak++;
+    if (this._retryTimer != null && typeof clearTimeout !== 'undefined') {
+      clearTimeout(this._retryTimer);
+    }
     this._retryTimer = setTimeout(() => {
       this._retryTimer = null;
       if (this.autoActive()) this.fetchData();
-    }, RETRY_MS);
+    }, delay);
   },
   clearRetry() {
     if (this._retryTimer != null && typeof clearTimeout !== 'undefined') {
       clearTimeout(this._retryTimer);
     }
     this._retryTimer = null;
+    this._failStreak = 0;
   },
   noteFetchFailure() {
     this.failHead();
@@ -597,9 +613,6 @@ export default {
     this._headBase = '読込失敗' + (this._lastOkHm ? ' 最終' + this._lastOkHm : '');
   },
   fetchData() {
-    const now = Date.now();
-    if (now - this._lastFetch < RELOAD_GUARD_MS) return;
-    this._lastFetch = now;
     this._headBase = '在線 読込中...';
     this.applyHead();
     try {
